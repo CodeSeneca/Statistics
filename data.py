@@ -1,4 +1,5 @@
 import numpy as np
+from copy import deepcopy
 
 class UnitCell:
     """Class UnitCell: The simulation box"""
@@ -10,14 +11,33 @@ class UnitCell:
         self.a1 = np.array(a1)
         self.a2 = np.array(a2)
         self.a3 = np.array(a3)
+        # Cell matrix build out of the lattice vectors
+        self._cell_matrix = np.array([
+            [ a1[0], a2[0], a3[0] ],
+            [ a1[1], a2[1], a3[1] ],
+            [ a1[2], a2[2], a3[2] ]
+        ])
+        self._inverse_cell_matrix = np.linalg.inv(self._cell_matrix)
+
+    def copy(self):
+        """Return a deep copy of the UnitCell"""
+
+        return UnitCell(lattice_constant=self.lattice_constant,
+                        a1=deepcopy(self.a1), a2=deepcopy(self.a2), a3=deepcopy(self.a3))
+
+    def get_cell_matrix(self) -> np.array:
+        return self._cell_matrix
+
+    def get_inverse_cell_matrix(self) -> np.array:
+        return self._inverse_cell_matrix
 
     def __str__(self) -> str:
         """String representation of the Unit Cell"""
 
-        out_str = f"{self.lattice_constant}"
-        out_str += f"{self.a1[0]} {self.a1[1]} {self.a1[2]}\n"
-        out_str += f"{self.a2[0]} {self.a2[1]} {self.a2[2]}\n"
-        out_str += f"{self.a3[0]} {self.a3[1]} {self.a3[2]}\n\n"
+        out_str = f"{self.lattice_constant}\n"
+        out_str += f"{self.a1[0]:15.8f} {self.a1[1]:15.8f} {self.a1[2]:15.8f}\n"
+        out_str += f"{self.a2[0]:15.8f} {self.a2[1]:15.8f} {self.a2[2]:15.8f}\n"
+        out_str += f"{self.a3[0]:15.8f} {self.a3[1]:15.8f} {self.a3[2]:15.8f}\n\n"
 
         return out_str
 
@@ -29,6 +49,11 @@ class Atom:
         self.symbol = symbol
         # Coordinates (x, y, z)
         self.coords = np.array(coords)
+
+    def copy(self):
+        """Return a deep copy of the Atom"""
+
+        return Atom( symbol=self.symbol, coords=deepcopy(self.coords) )
 
     def distance_vector_to(self, other) -> np.array:
         """Return the distance vector from this to another Atom"""
@@ -46,7 +71,7 @@ class Atom:
         return dist
 
     def translate(self, vec: np.array):
-        """Shift the Atom according to vec and return the new Atom object"""
+        """Shift the Atom according to vec and return the shifted Atom object"""
 
         new_coords = self.coords + vec
         shifted_atom = Atom(symbol=self.symbol, coords=new_coords)
@@ -56,7 +81,7 @@ class Atom:
     def __str__(self) -> str:
         """String representation of an Atom"""
 
-        return f"{self.symbol} {self.coords[0]} {self.coords[1]} {self.coords[2]}"
+        return f"{self.symbol} {self.coords[0]:15.8f} {self.coords[1]:15.8f} {self.coords[2]:15.8f}"
 
 class SimulationBox:
     """Class SimulationBox: Box of the simulation with atoms in an unit cell"""
@@ -71,6 +96,17 @@ class SimulationBox:
         self._num_atoms = len(self._atoms)
         # Direct or cartesian coordinates
         self._direct = direct
+
+    def copy(self):
+        """Return a deep copy of the Simulation box"""
+
+        copied_atoms = []
+        for atom in self._atoms:
+            copied_atoms.append( atom.copy() )
+
+        copied_box = SimulationBox(unit_cell=self._unit_cell.copy(), atoms=copied_atoms, direct=self._direct)
+
+        return copied_box
 
     def get_unit_cell(self) -> UnitCell:
         """Return the unit cell"""
@@ -104,6 +140,31 @@ class SimulationBox:
 
         self._atoms.append(new_atom)
         self._num_atoms = len(self._atoms)
+
+    def convert(self) -> list:
+        """Convert all atoms from direct to cartesian coordinates or otherwise depending on self._direct,
+        but only if the atoms are given in cartesian coordinates
+        
+        return a copy with cartesian coordinates
+        """
+
+        cartesian_atoms = []
+
+        if self._direct:
+            cell_matrix = self._unit_cell.get_cell_matrix()
+            self._direct = False
+        else:
+            cell_matrix = self._unit_cell.get_inverse_cell_matrix()
+            self._direct = True
+
+        for atom in self._atoms:
+            cartesian_coords = list(cell_matrix @ atom.coords)
+            cartesian_atom = Atom(symbol=atom.symbol, coords=cartesian_coords)
+            cartesian_atoms.append(cartesian_atom)
+
+        cartesian_box = SimulationBox(unit_cell=self._unit_cell.copy(), atoms=cartesian_atoms, direct=self._direct)
+
+        return cartesian_box
 
     def __str__(self) -> str:
         """String representation of the Simulation Box"""

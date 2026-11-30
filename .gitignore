@@ -6,6 +6,7 @@ XDATCAR*
 *.log
 *.sh
 *.out
+*.swp
 .venv/
 OpenBabel/
 aver.py

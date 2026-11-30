@@ -164,24 +164,7 @@ class MonteCarlo:
         self._occ2[random_zero] = 1
         self._occ2[random_one] = 0
 
-    def _set_adsorbate(self, anchor_index: int, place_index: int, offset: float) -> None:
-        """Set an adsorbate onto the surface"""
-
-        # Anchor atom that links the adsorbate with the surface
-        anchor_atom = self._adsorbate.get_atoms()[anchor_index]
-        # Place on the surface where to adsorb to
-        place_atom = self._surface.get_atoms()[place_index]
-        # Distance vector between anchor_atom and place_atom offsetted by offset
-        offset_vector = np.array([0.0, 0.0, offset])
-        dist_vector = anchor_atom.distance_vector_to(place_atom) + offset_vector
-
-        # Shift all atoms within the adsorbate according to dist_vector
-        # and add the shifted atoms to self._surface
-        for atom in self._adsorbate.get_atoms():
-            shifted_atom = atom.translate(dist_vector)
-            self._combined_system.add_atom(shifted_atom)
-
-    def _set_adsorbate_improved(self, anchor_index: int, place_index: int,
+    def _set_adsorbate_ai(self, anchor_index: int, place_index: int,
                        offset: float, n_angles: int,
                        tilt_max: float, n_tilts,
                        n_spin, x_ok,
@@ -387,7 +370,7 @@ class MonteCarlo:
         # Set the adsorbates onto the surface according to self._occ1
         for i, occ in enumerate(occ_pattern):
           if occ == 1:
-            min_dist = self._set_adsorbate_improved(
+            min_dist = self._set_adsorbate_ai(
                 anchor_index=self._io.get_anchor_index(),
                 place_index=i, offset=self._io.get_offset(),
                 n_tilts=self._io.num_tilt_angles,
@@ -417,8 +400,7 @@ class MonteCarlo:
         # Old and new energy within each Monte Carlo step
         old_energy = None
         new_energy = None
-        # Energy change within each Monte Carlo step between
-        # new_energy and old_energy
+        # Energy change within each Monte Carlo step between new_energy and old_energy
         delta_energy = None
 
         # Print the help message to the console
@@ -426,7 +408,9 @@ class MonteCarlo:
         # Process the command line arguments
         self._io.process_arguments()
         # Initialize the self._opt argument
-        self._opt = Optimize(path = self._io.path,
+        self._opt = Optimize(surface=self._surface,
+                             adsorbate=self._adsorbate,
+                             path = self._io.path,
                              head = self._io.head,
                              dispersion = self._io.dispersion,
                              dtype = self._io.dtype,
