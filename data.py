@@ -1,5 +1,6 @@
 import numpy as np
 from copy import deepcopy
+from ase import Atoms
 
 class UnitCell:
     """Class UnitCell: The simulation box"""
@@ -17,6 +18,7 @@ class UnitCell:
             [ a1[1], a2[1], a3[1] ],
             [ a1[2], a2[2], a3[2] ]
         ])
+        self._cell_matrix *= self.lattice_constant
         self._inverse_cell_matrix = np.linalg.inv(self._cell_matrix)
 
     def copy(self):
@@ -141,7 +143,7 @@ class SimulationBox:
         self._atoms.append(new_atom)
         self._num_atoms = len(self._atoms)
 
-    def convert(self) -> list:
+    def convert(self):
         """Convert all atoms from direct to cartesian coordinates or otherwise depending on self._direct,
         but only if the atoms are given in cartesian coordinates
         
@@ -152,19 +154,39 @@ class SimulationBox:
 
         if self._direct:
             cell_matrix = self._unit_cell.get_cell_matrix()
-            self._direct = False
+            new_direct = False
         else:
             cell_matrix = self._unit_cell.get_inverse_cell_matrix()
-            self._direct = True
+            new_direct = True
 
         for atom in self._atoms:
             cartesian_coords = list(cell_matrix @ atom.coords)
             cartesian_atom = Atom(symbol=atom.symbol, coords=cartesian_coords)
             cartesian_atoms.append(cartesian_atom)
 
-        cartesian_box = SimulationBox(unit_cell=self._unit_cell.copy(), atoms=cartesian_atoms, direct=self._direct)
+        cartesian_box = SimulationBox(unit_cell=self._unit_cell.copy(), atoms=cartesian_atoms, direct=new_direct)
 
         return cartesian_box
+
+    def convert_to_ase(self):
+        """Convert the SimulationBox into an ASE Atoms object. The coordinates are always converted into cartesian units."""
+
+        # Convert to cartesian units
+        if self.is_direct():
+            box = self.convert()
+        else:
+            box = self
+
+        symbols = []
+        positions = []
+
+        for atom in box._atoms:
+            symbols.append(atom.symbol)
+            positions.append(atom.coords)
+
+        ase_atoms = Atoms(symbols=symbols, positions=positions, cell=box._unit_cell.get_cell_matrix().T, pbc=True)
+
+        return ase_atoms
 
     def __str__(self) -> str:
         """String representation of the Simulation Box"""

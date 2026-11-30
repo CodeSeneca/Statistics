@@ -3,6 +3,7 @@ import numpy as np
 from ase.io import read, write
 from ase.optimize import BFGS
 from data import Atom, SimulationBox
+from ase.data import covalent_radii
 
 print("Importing the MACE calculator ...\n")
 from mace.calculators import mace_mp
@@ -87,7 +88,7 @@ class Optimize:
 
         self._atoms.calc = self._calc
 
-    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, offset: float) -> None:
+    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, offset: float, alpha:float, min_dist_break: float) -> SimulationBox:
         """Set the adsorbates onto the surface
         
         occupation_pattern binary array describing the adsorption pattern
@@ -105,7 +106,9 @@ class Optimize:
         # Set the adsorbates onto the surface
         for i, occ in enumerate(occupation_pattern):
             if occ:
-                self._scan_euler(anchor_index, i, offset)
+                print(f"\nPlace {i}: placement candidates")
+                best_number, score = self._scan_euler(anchor_index, i, offset, alpha=alpha, min_dist_break=min_dist_break)
+                print(f"Chosen no. {best_number} with score {score:.4f}.")
 
         # Convert everything back to direct coordinates
         self._surface = self._surface.convert()
@@ -114,19 +117,87 @@ class Optimize:
 
         return self._combined_system
 
-    def _scan_euler(self, anchor_index, place, offset):
-        # Angles to be scanned
-        gamma_values = np.linspace(start=0, stop=90, num=7, endpoint=True)
+    @staticmethod
+    def score(cov_ij, d_ij) -> float:
+        return (cov_ij / d_ij)**12
+
+    def _calc_score(self, ads: SimulationBox, alpha: float) -> float:
+        """Calculate the score function based on the distances between the newly set adsorbate
+        and all other atoms in self._combined_system"""
+
+        # Matrix of all distances between ads and self._combined_system
+        # i = Atom in ads, j = Atom in self._combined_system
+        m = ads.get_num_atoms()
+        n = self._combined_system.get_num_atoms()
+        score = 0.0
+
+        # Convert the SimulationBoxes into ASE Atoms objects
+        ads_ase = ads.convert_to_ase()
+        combined_ase = self._combined_system.convert_to_ase()
+        combined = combined_ase + ads_ase
+
+        # The smallest distance d_ij
+        min_dist = np.inf
+
+        for i in range(m):
+            for j in range(n):
+                d_ij = combined.get_distance(n + i, j, mic=True)
+                if d_ij < min_dist:
+                    min_dist = d_ij
+
+                cov_ij = alpha * ( covalent_radii[ ads_ase[i].number ] + covalent_radii[ combined_ase[j].number ] )
+                score += Optimize.score(cov_ij=cov_ij, d_ij=d_ij)
+
+        return score, min_dist
+
+    def _scan_euler(self, anchor_index: int, place: int, offset: float, alpha: float, min_dist_break: float) -> list:
+        """Scan all Euler angles and append the optimal rotation"""
+
+        # Spin angles to be scanned
+        gamma_values = np.linspace(start=0, stop=180, num=20, endpoint=True)
+        # Tilt angles to be scanned
+        beta_values = np.linspace(start=0, stop=30, num=20, endpoint=True)
+
+        min_score = np.inf
+        best_number = None
+        best_ads = None
+
+        print("  No.  Spin (°) Tilt (°)      Score       Minimum distance (Å)")
+        count = 0
 
         for gamma in gamma_values:
-            # Set the adsorbate onto the surface
-            rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
+            stop_scan = False
+
+            for beta in beta_values:
+                # Set the adsorbate onto the surface
+                rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
                                                 offset=offset,
-                                                alpha=0, beta=0, gamma=gamma)
+                                                alpha=0, beta=beta, gamma=gamma)
+                # Calculate the score for it
+                score, min_dist = self._calc_score(rotated_adsorbate, alpha=alpha)
+                print(f"{count:3d} {gamma:8.2f} {beta:8.2f} {score:17.4f} {min_dist:9.3f}")
+
+                if score < min_score:
+                    min_score = score
+                    best_number = count
+                    best_ads = rotated_adsorbate
+
+                count += 1
+
+                # Break early if the minimal distance d_ij is greater than the given minimal distance between all atoms
+                if min_dist >= min_dist_break:
+                    print(f"Stopped early since the minimal distance of {min_dist:.3f} Å >= {min_dist_break:.3f}.")
+                    stop_scan = True
+                    break
+
+            if stop_scan:
+                break
 
         # Add the optimal rotation to self._combined_system
-        for atom in rotated_adsorbate.get_atoms():
+        for atom in best_ads.get_atoms():
             self._combined_system.add_atom(atom)
+
+        return best_number, min_score
 
     def _set_adsorbate(self, anchor_index: int, place_index: int, offset: float, alpha: float, beta: float, gamma: float) -> SimulationBox:
         """Set an adsorbate onto the surface by adding the new adsorbate to self._combined_system.

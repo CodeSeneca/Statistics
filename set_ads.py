@@ -14,16 +14,24 @@ def main():
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     occ_pattern[29] = 1
-    occ_pattern[32] = 1
+    occ_pattern[33] = 1
 
     # Set the adsorbate(s) onto the clean surface according to occ_pattern
     opt = Optimize(surface = surface,
                    adsorbate = adsorbate,
                    path = "/home/bechtel/progs/MLIP_vib_benchmarking_project/MACE_models/mace-mh-1.model")
-    combined_system = opt.set_adsorbates(occupation_pattern=occ_pattern, anchor_index=5, offset=1.59)
+    combined_system = opt.set_adsorbates(occupation_pattern=occ_pattern,
+                                         anchor_index=5,
+                                         offset=1.59, alpha=0.80,
+                                         min_dist_break=2.00)
 
     # Write the adsorption pattern to POSCAR
     InputOutput.write_poscar(combined_system, "POSCAR")
+
+    # Perform a geometry optimization for the written POSCAR
+    # opt.read_box("POSCAR")
+    # opt.set_calculator()
+    # energy = opt.optimize(fmax=0.020)
 
 if __name__ == "__main__":
     main()

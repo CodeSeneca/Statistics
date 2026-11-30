@@ -407,15 +407,6 @@ class MonteCarlo:
         InputOutput.print_help()
         # Process the command line arguments
         self._io.process_arguments()
-        # Initialize the self._opt argument
-        self._opt = Optimize(surface=self._surface,
-                             adsorbate=self._adsorbate,
-                             path = self._io.path,
-                             head = self._io.head,
-                             dispersion = self._io.dispersion,
-                             dtype = self._io.dtype,
-                             device = self._io.device,
-                             cueq = self._io.cueq)
 
         # Read in the surface and the adsorbate
         self._surface = self._io.read_surface()
@@ -429,6 +420,16 @@ class MonteCarlo:
         print(f"Total:                     {num_places}")
         print(f"Occupied fraction:         {occupied_fraction:.2f} %\n")
         print(f"The adsorbate adsorbs via atom no. {self._io.get_anchor_index()} with an offset of {self._io.get_offset()} (in direct coordinates)\n")
+
+        # Initialize the self._opt argument
+        self._opt = Optimize(surface=self._surface,
+                             adsorbate=self._adsorbate,
+                             path = self._io.path,
+                             head = self._io.head,
+                             dispersion = self._io.dispersion,
+                             dtype = self._io.dtype,
+                             device = self._io.device,
+                             cueq = self._io.cueq)
 
         # Generate a random occupation pattern according to
         # num_adsorbed_places
