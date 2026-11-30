@@ -2,7 +2,7 @@ import os
 import numpy as np
 from ase.io import read, write
 from ase.optimize import BFGS
-from data import SimulationBox
+from data import Atom, SimulationBox
 
 print("Importing the MACE calculator ...\n")
 from mace.calculators import mace_mp
@@ -36,6 +36,37 @@ class Optimize:
         # Initialize the MACE calculator
         self._calc = mace_mp(model=path, head=head, dispersion=dispersion, default_dtype=dtype, device=device, enable_cueq=cueq)
 
+    @staticmethod
+    def rotate_z(alpha):
+        c = np.cos(alpha)
+        s = np.sin(alpha)
+
+        rotation_matrix = np.array([
+            [c, -s, 0],
+            [s, c, 0],
+            [0, 0, 1]
+        ])
+
+        return rotation_matrix
+
+    @staticmethod
+    def rotate_x(alpha):
+        c = np.cos(alpha)
+        s = np.sin(alpha)
+
+        rotation_matrix = np.array([
+            [1, 0, 0],
+            [0, c, -s],
+            [0, s, c]
+        ])
+
+        return rotation_matrix
+
+    @staticmethod
+    def rotate_zxz(alpha, beta, gamma):
+        euler_matrix = Optimize.rotate_z(alpha) @ Optimize.rotate_x(beta) @ Optimize.rotate_z(gamma)
+        return euler_matrix
+
     def read_box(self, filename: str) -> None:
         """Read in the current Simulation Box from filename via ASE"""
 
@@ -56,7 +87,7 @@ class Optimize:
 
         self._atoms.calc = self._calc
 
-    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, offset: float):
+    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, offset: float) -> None:
         """Set the adsorbates onto the surface
         
         occupation_pattern binary array describing the adsorption pattern
@@ -74,7 +105,7 @@ class Optimize:
         # Set the adsorbates onto the surface
         for i, occ in enumerate(occupation_pattern):
             if occ:
-                self._set_adsorbate(anchor_index=anchor_index, place_index=i, offset=offset)
+                self._scan_euler(anchor_index, i, offset)
 
         # Convert everything back to direct coordinates
         self._surface = self._surface.convert()
@@ -83,24 +114,61 @@ class Optimize:
 
         return self._combined_system
 
-    def _set_adsorbate(self, anchor_index: int, place_index: int, offset: float):
-        """Set an adsorbate onto the surface by adding the new adsorbate to self._combined_system
+    def _scan_euler(self, anchor_index, place, offset):
+        # Angles to be scanned
+        gamma_values = np.linspace(start=0, stop=90, num=7, endpoint=True)
+
+        for gamma in gamma_values:
+            # Set the adsorbate onto the surface
+            rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
+                                                offset=offset,
+                                                alpha=0, beta=0, gamma=gamma)
+
+        # Add the optimal rotation to self._combined_system
+        for atom in rotated_adsorbate.get_atoms():
+            self._combined_system.add_atom(atom)
+
+    def _set_adsorbate(self, anchor_index: int, place_index: int, offset: float, alpha: float, beta: float, gamma: float) -> SimulationBox:
+        """Set an adsorbate onto the surface by adding the new adsorbate to self._combined_system.
+        The extrinsic rotation around the three Euler angles alpha, beta, gamma in the zxz convention is applied.
         
         anchor_index index of the adsorbate atom anchoring to the surface
         place_index  corresponding surface atom where the anchor_index anchors to
         offset       bonding distance between anchoring and surface atom (in cartesian coordinates)
+        alpha        rotation around the z axis (in degrees)
+        beta         rotation around the x axis (molecules's tilt axis, in degrees)
+        gamma        rotation around the z axis (molecule's spin axis, in degrees)
+
+        return       Simulation Box with the placed atom only
         """
 
         anchor_atom = self._adsorbate.get_atoms()[anchor_index]
-        place_atom = self._surface.get_atoms()[place_index]
-        # Distance vector between anchor_atom and place_atom offsetted by offset
-        offset_vector = np.array([0.0, 0.0, offset])
-        dist_vector = anchor_atom.distance_vector_to(place_atom) + offset_vector
 
-        # Shift all atoms within the adsorbate according to dist_vector
+        offset_vector = np.array([0.0, 0.0, offset])
+        surface_atom = self._surface.get_atoms()[place_index]
+        surface_atom_offsetted = Atom(symbol = surface_atom.symbol,
+                                      coords=surface_atom.coords + offset_vector)
+        # Distance vector from the offsetted surface atom to the adsorbate atom
+        dist_vector = surface_atom_offsetted.distance_vector_to(anchor_atom)
+
+        rotated_atoms = []
         for atom in self._adsorbate.get_atoms():
-            shifted_atom = atom.translate(dist_vector)
-            self._combined_system.add_atom(shifted_atom)
+            # Shift the atom onto the surface
+            shifted_atom = atom.translate(-dist_vector)
+
+            # Shift the atom such that surface_atom lies at (0, 0, 0)
+            rotated_atom = shifted_atom.translate(-surface_atom.coords)
+
+            # Rotate the atom and shift it back
+            rotated_coords = Optimize.rotate_zxz( np.radians(alpha), np.radians(beta), np.radians(gamma) ) @ rotated_atom.coords
+            rotated_atom = Atom(atom.symbol, rotated_coords)
+            rotated_atom = rotated_atom.translate(surface_atom.coords)
+
+            rotated_atoms.append(rotated_atom)
+
+        return SimulationBox(unit_cell = self._adsorbate.get_unit_cell().copy(),
+                             atoms = rotated_atoms,
+                             direct = self._adsorbate.is_direct() )
 
     def optimize(self, fmax) -> None:
         """Perform a geometry optimization for the current self._atoms object"""

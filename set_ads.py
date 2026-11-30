@@ -14,7 +14,7 @@ def main():
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     occ_pattern[29] = 1
-    occ_pattern[30] = 1
+    occ_pattern[32] = 1
 
     # Set the adsorbate(s) onto the clean surface according to occ_pattern
     opt = Optimize(surface = surface,
