@@ -19,7 +19,9 @@ def main():
     # Set the adsorbate(s) onto the clean surface according to occ_pattern
     opt = Optimize(surface = surface,
                    adsorbate = adsorbate,
-                   path = "/home/bechtel/progs/MLIP_vib_benchmarking_project/MACE_models/mace-mh-1.model")
+                   path = "/home/bechtel/progs/MLIP_vib_benchmarking_project/MACE_models/mace-mh-1.model",
+                   verbose = 1)
+
     combined_system = opt.set_adsorbates(occupation_pattern=occ_pattern,
                                          anchor_index=5,
                                          offset=1.59,

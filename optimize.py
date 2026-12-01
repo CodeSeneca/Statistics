@@ -1,4 +1,5 @@
 import os
+from time import time_ns
 import numpy as np
 from ase.io import read, write
 from ase.optimize import BFGS
@@ -11,13 +12,16 @@ from mace.calculators import mace_mp
 class Optimize:
     """Class Optimize: Class to set the adsorbates onto the surface and to perform geometry optimizations"""
 
-    def __init__(self, surface, adsorbate, path, head="omol", dispersion=False, dtype="float64", device="cpu", cueq=False):
+    def __init__(self, surface, adsorbate, path, head="omol", dispersion=False, dtype="float64", device="cpu", cueq=False, verbose=0):
         # Delete an old XDATCAR and XDATCAR_accepted file
         if os.path.exists("XDATCAR"):
             os.remove("XDATCAR")
 
         if os.path.exists("XDATCAR_accepted"):
             os.remove("XDATCAR_accepted")
+
+        # Verbosity tag
+        self._verbose = verbose
 
         # Surface and adsorbate atoms (in cartesian coordinates)
         self._surface = surface
@@ -151,10 +155,15 @@ class Optimize:
         if self._combined_system.is_direct():
             self._combined_system = self._combined_system.convert()
 
+        print("\nSetting the adsorbates onto the clean surface ...")
+        start_time = time_ns()
+
         # Set the adsorbates onto the surface
         for i, occ in enumerate(occupation_pattern):
             if occ:
-                print(f"\nPlace {i}: placement candidates")
+                if self._verbose == 1:
+                    print(f"\nPlace {i}: placement candidates")
+
                 best_number, score = self._scan_euler(anchor_index=anchor_index,
                                                       place=i,
                                                       offset=offset,
@@ -166,7 +175,13 @@ class Optimize:
                                                       max_azimuth_angle=max_azimuth_angle,
                                                       num_azimuth_angles=num_azimuth_angles,
                                                       min_dist_break=min_dist_break)
-                print(f"Chosen no. {best_number} with score {score:.4f}.")
+                if self._verbose:
+                    print(f"Chosen no. {best_number} with score {score:.4f}.")
+
+        end_time = time_ns()
+        elapsed_time = (end_time - start_time) / 1_000_000_000
+
+        print(f"\nThe adsorbate placement took {elapsed_time:.2f} s.\n")
 
         # Convert everything back to direct coordinates
         self._surface = self._surface.convert()
@@ -190,37 +205,43 @@ class Optimize:
             min_score = np.inf
             best_number = None
             best_ads = None
-    
-            print("  No.  Tilt (°) Spin (°)      Score       Minimum distance (Å)")
+
+            if self._verbose == 1:
+                print("  No.  Tilt (°) Spin (°) Azimuth (°)      Score       Minimum distance (Å)")
+            
             count = 0
     
             for beta in beta_values:
-                stop_scan = False
     
                 for gamma in gamma_values:
-                    # Set the adsorbate onto the surface
-                    rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
-                                                    offset=offset,
-                                                    alpha=0, beta=beta, gamma=gamma)
-                    # Calculate the score for it
-                    score, min_dist = self._calc_score(rotated_adsorbate, score_factor=score_factor)
-                    print(f"{count:3d} {beta:8.2f} {gamma:8.2f} {score:17.4f} {min_dist:9.3f}")
-    
-                    if score < min_score:
-                        min_score = score
-                        best_number = count
-                        best_ads = rotated_adsorbate
-    
-                    count += 1
-    
-                    # Break early if the minimal distance d_ij is greater than the given minimal distance between all atoms
-                    if min_dist >= min_dist_break:
-                        print(f"Stopped early since the minimal distance of {min_dist:.3f} Å >= {min_dist_break:.3f} Å.")
-                        stop_scan = True
-                        break
-    
-                if stop_scan:
-                    break
+
+                    for alpha in alpha_values:
+
+                        rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
+                                                                offset=offset,
+                                                                alpha=alpha, beta=beta, gamma=gamma)
+                        score, min_dist = self._calc_score(rotated_adsorbate, score_factor=score_factor)
+
+                        if self._verbose == 1:
+                            print(f"{count:3d} {beta:8.2f} {gamma:8.2f} {alpha:8.2f} {score:17.4f} {min_dist:9.3f}")
+
+                        # Break early if the minimal distance d_ij is greater than the given minimal distance between all atoms
+                        if min_dist >= min_dist_break:
+
+                            if self._verbose:
+                                print(f"Stopped early since the minimal distance of {min_dist:.3f} Å >= {min_dist_break:.3f} Å.")
+
+                            for atom in rotated_adsorbate.get_atoms():
+                                self._combined_system.add_atom(atom)
+
+                            return count, score
+
+                        if score < min_score:
+                            min_score = score
+                            best_number = count
+                            best_ads = rotated_adsorbate
+
+                        count += 1
     
             # Add the optimal rotation to self._combined_system
             for atom in best_ads.get_atoms():
