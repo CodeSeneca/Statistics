@@ -22,7 +22,14 @@ def main():
                    path = "/home/bechtel/progs/MLIP_vib_benchmarking_project/MACE_models/mace-mh-1.model")
     combined_system = opt.set_adsorbates(occupation_pattern=occ_pattern,
                                          anchor_index=5,
-                                         offset=1.59, alpha=0.80,
+                                         offset=1.59,
+                                         score_factor=0.80,
+                                         max_spin_angle=180,
+                                         num_spin_angles=7,
+                                         max_tilt_angle=30,
+                                         num_tilt_angles=7,
+                                         max_azimuth_angle=180,
+                                         num_azimuth_angles=7,
                                          min_dist_break=1.30)
 
     # Write the adsorption pattern to POSCAR
