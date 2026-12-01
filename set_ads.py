@@ -14,7 +14,7 @@ def main():
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     occ_pattern[29] = 1
-    occ_pattern[33] = 1
+    occ_pattern[30] = 1
 
     # Set the adsorbate(s) onto the clean surface according to occ_pattern
     opt = Optimize(surface = surface,
@@ -23,7 +23,7 @@ def main():
     combined_system = opt.set_adsorbates(occupation_pattern=occ_pattern,
                                          anchor_index=5,
                                          offset=1.59, alpha=0.80,
-                                         min_dist_break=2.00)
+                                         min_dist_break=1.30)
 
     # Write the adsorption pattern to POSCAR
     InputOutput.write_poscar(combined_system, "POSCAR")

@@ -154,9 +154,9 @@ class Optimize:
         """Scan all Euler angles and append the optimal rotation"""
 
         # Spin angles to be scanned
-        gamma_values = np.linspace(start=0, stop=180, num=20, endpoint=True)
+        gamma_values = np.linspace(start=0, stop=180, num=7, endpoint=True)
         # Tilt angles to be scanned
-        beta_values = np.linspace(start=0, stop=30, num=20, endpoint=True)
+        beta_values = np.linspace(start=0, stop=30, num=7, endpoint=True)
 
         min_score = np.inf
         best_number = None
