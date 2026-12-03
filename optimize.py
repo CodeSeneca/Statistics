@@ -142,9 +142,10 @@ class Optimize:
 
         return self._min_energy
 
-    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, bonding_distance: float, lift:float,
-                       score_factor:float, max_spin_angle:float, num_spin_angles: int, max_tilt_angle: float, num_tilt_angles: int,
-                       max_azimuth_angle: float, num_azimuth_angles:int, min_dist_break: float) -> None:
+    def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, bonding_distance: float, lift:float, score_factor:float,
+                       shift_max: float, num_shift_rings: int, num_shift_dirs: int,
+                       max_spin_angle:float, num_spin_angles: int, max_tilt_angle: float, num_tilt_angles: int,
+                       max_azimuth_angle: float, num_azimuth_angles:int, min_dist_break: float, quick_geoopt_steps: int) -> None:
         """Set the adsorbates onto the surface
         
         occupation_pattern binary array describing the adsorption pattern
@@ -183,7 +184,7 @@ class Optimize:
                 self._combined_system.get_atoms()[i] = self._combined_system.get_atoms()[i].translate(lift)
 
                 if num_placed == 0:
-                    print("Setting the first adsorbate with (0°, 0°, 0°) ...")
+                    print("Setting the first adsorbate with (0 Å, 0°, 0°, 0°) ...")
                     ads = self._set_adsorbate(anchor_index=anchor_index, place_index=i, bonding_distance=bonding_distance,
                                               shift_vec=np.array( [0.0, 0.0, 0.0] ),
                                               alpha=0.0, beta=0.0, gamma=0.0)
@@ -197,6 +198,9 @@ class Optimize:
                                                           place=i,
                                                           bonding_distance=bonding_distance,
                                                           score_factor=score_factor,
+                                                          shift_max=shift_max,
+                                                          num_shift_rings=num_shift_rings,
+                                                          num_shift_dirs=num_shift_dirs,
                                                           max_spin_angle=max_spin_angle,
                                                           num_spin_angles=num_spin_angles,
                                                           max_tilt_angle=max_tilt_angle,
@@ -213,7 +217,7 @@ class Optimize:
                 # Perform a short geometry optimization to reduce strain
                 print("\nPerforming a short geometry optimization to reduce strain")
                 print("---------------------------------------------------------\n")
-                _ = self.optimize(method="mace", fmax=0.02, steps=50, logfile=None)
+                _ = self.optimize(method="mace", fmax=0.02, steps=quick_geoopt_steps, logfile=None)
                 print("\n")
 
                 self._combined_system = InputOutput.read_poscar("CONTCAR")
@@ -231,13 +235,13 @@ class Optimize:
         self._combined_system = self._combined_system.convert()
 
     def _scan_euler(self, anchor_index: int, place: int, bonding_distance: float, score_factor: float,
+                    shift_max: float, num_shift_rings: int, num_shift_dirs: int,
                     max_spin_angle:float, num_spin_angles: int, max_tilt_angle: float, num_tilt_angles: int,
                     max_azimuth_angle: float, num_azimuth_angles: int, min_dist_break: float) -> list:
             """Scan all Euler angles and append the optimal rotation"""
 
             # Shift radii to be scanned
-            radii_values = np.linspace(start=0, stop=0.7, num=2, endpoint=True)
-            num_shift_dirs = 8
+            radii_values = np.linspace(start=0, stop=shift_max, num=num_shift_rings, endpoint=True)
             shifts = [np.zeros(3)]
             for radius in radii_values[1:]:
                 for k in range(num_shift_dirs):

@@ -15,7 +15,7 @@ def main():
     # occ_pattern[ np.random.randint( 0, surface.get_num_atoms() ) ] = 1
     occ_pattern[28] = 1
     occ_pattern[29] = 1
-    # occ_pattern[30] = 1
+    occ_pattern[30] = 1
 
     # Set the adsorbate(s) onto the clean surface according to occ_pattern
     opt = Optimize(surface = surface,
@@ -28,13 +28,17 @@ def main():
                        bonding_distance=1.59,
                        lift=0.50,
                        score_factor=0.80,
+                       shift_max=0.70,
+                       num_shift_rings=7,
+                       num_shift_dirs=7,
                        max_spin_angle=120,
                        num_spin_angles=7,
                        max_tilt_angle=35,
                        num_tilt_angles=7,
                        max_azimuth_angle=360,
                        num_azimuth_angles=7,
-                       min_dist_break=1.30)
+                       min_dist_break=1.30,
+                       quick_geoopt_steps=50)
 
     print("Performing the final geometry optimization")
     print("------------------------------------------\n")
