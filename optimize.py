@@ -8,8 +8,9 @@ from ase.data import covalent_radii
 from ase.geometry import get_distances
 from input_output import InputOutput
 
-print("Importing the MACE calculator ...\n")
+print("Importing the MACE and TBLite calculator ...\n")
 from mace.calculators import mace_mp
+from tblite.ase import TBLite
 
 class Optimize:
     """Class Optimize: Class to set the adsorbates onto the surface and to perform geometry optimizations"""
@@ -40,8 +41,9 @@ class Optimize:
         # Current minimum energy
         self._min_energy = None
 
-        # Initialize the MACE calculator
-        self._calc = mace_mp(model=path, head=head, dispersion=dispersion, default_dtype=dtype, device=device, enable_cueq=cueq)
+        # Initialize the MACE and TBLite calculator
+        self._calc_mace = mace_mp(model=path, head=head, dispersion=dispersion, default_dtype=dtype, device=device, enable_cueq=cueq)
+        self._calc_tblite = TBLite(method="GFN2-xTB", verbosity=0)
 
     @staticmethod
     def score(cov_ij, d_ij) -> float:
@@ -111,20 +113,29 @@ class Optimize:
 
         write(filename, self._atoms, format=fmt, append=append)
 
-    def set_calculator(self) -> None:
+    def set_calculator(self, method: str) -> None:
         """Set the Calculator used for all geometry optimizations"""
 
-        self._atoms.calc = self._calc
+        if method == "mace":
+            self._atoms.calc = self._calc_mace
+        elif method == "xtb":
+            self._atoms.calc = self._calc_tblite
 
-    def optimize(self, fmax=0.02, maxstep=0.2) -> None:
+    def optimize(self, method="mace", fmax=0.02, maxstep=0.2, steps=1e8, append_xdatcar=False, logfile="-") -> float:
         """Perform a geometry optimization for the current self._atoms object"""
 
-        self._dyn = BFGS(atoms=self._atoms, logfile="-", trajectory=None, maxstep=maxstep)
-        self._dyn.run(fmax=fmax)
+        self._atoms = self._combined_system.convert_to_ase()
+        self.set_calculator(method=method)
 
-        print("Writing the optimized structure to CONTCAR and to XDATCAR ...")
+        self._dyn = BFGS(atoms=self._atoms, logfile=logfile, trajectory=None, maxstep=maxstep)
+        self._dyn.run(fmax=fmax, steps=steps)
+
         self.write_structure(filename="CONTCAR", fmt="vasp", append=False)
-        self.write_structure(filename="XDATCAR", fmt="vasp-xdatcar", append=True)
+        print("The optimized structure was written to CONTCAR.")
+
+        if append_xdatcar:
+            self.write_structure(filename="XDATCAR", fmt="vasp-xdatcar", append=True)
+            print("The XDATCAR was appended by the optimized structure.")
 
         # Return the final minimum energy
         self._min_energy = self._atoms.get_potential_energy()
@@ -133,7 +144,7 @@ class Optimize:
 
     def set_adsorbates(self, occupation_pattern: np.array, anchor_index: int, bonding_distance: float, lift:float,
                        score_factor:float, max_spin_angle:float, num_spin_angles: int, max_tilt_angle: float, num_tilt_angles: int,
-                       max_azimuth_angle: float, num_azimuth_angles:int, min_dist_break: float) -> SimulationBox:
+                       max_azimuth_angle: float, num_azimuth_angles:int, min_dist_break: float) -> None:
         """Set the adsorbates onto the surface
         
         occupation_pattern binary array describing the adsorption pattern
@@ -174,6 +185,7 @@ class Optimize:
                 if num_placed == 0:
                     print("Setting the first adsorbate with (0°, 0°, 0°) ...")
                     ads = self._set_adsorbate(anchor_index=anchor_index, place_index=i, bonding_distance=bonding_distance,
+                                              shift_vec=np.array( [0.0, 0.0, 0.0] ),
                                               alpha=0.0, beta=0.0, gamma=0.0)
                     for atom in ads.get_atoms():
                         self._combined_system.add_atom(atom)
@@ -181,7 +193,7 @@ class Optimize:
                     if self._verbose == 1:
                         print(f"\nPlace {i}: placement candidates")
 
-                    best_number, score, best_dist = self._scan_euler(anchor_index=anchor_index,
+                    best_number, score = self._scan_euler(anchor_index=anchor_index,
                                                           place=i,
                                                           bonding_distance=bonding_distance,
                                                           score_factor=score_factor,
@@ -198,6 +210,14 @@ class Optimize:
 
                 InputOutput.write_poscar(self._combined_system, "POSCAR")
 
+                # Perform a short geometry optimization to reduce strain
+                print("\nPerforming a short geometry optimization to reduce strain")
+                print("---------------------------------------------------------\n")
+                _ = self.optimize(method="mace", fmax=0.02, steps=50, logfile=None)
+                print("\n")
+
+                self._combined_system = InputOutput.read_poscar("CONTCAR")
+
                 num_placed += 1
 
         end_time = time_ns()
@@ -210,13 +230,20 @@ class Optimize:
         self._adsorbate = self._adsorbate.convert()
         self._combined_system = self._combined_system.convert()
 
-        return self._combined_system
-
     def _scan_euler(self, anchor_index: int, place: int, bonding_distance: float, score_factor: float,
                     max_spin_angle:float, num_spin_angles: int, max_tilt_angle: float, num_tilt_angles: int,
                     max_azimuth_angle: float, num_azimuth_angles: int, min_dist_break: float) -> list:
             """Scan all Euler angles and append the optimal rotation"""
-    
+
+            # Shift radii to be scanned
+            radii_values = np.linspace(start=0, stop=0.7, num=2, endpoint=True)
+            num_shift_dirs = 8
+            shifts = [np.zeros(3)]
+            for radius in radii_values[1:]:
+                for k in range(num_shift_dirs):
+                    phi = 2 * np.pi * k / num_shift_dirs
+                    shifts.append( np.array( [radius * np.cos(phi), radius * np.sin(phi), 0.0] ) )
+
             # Spin angles to be scanned
             gamma_values = np.linspace(start=0, stop=max_spin_angle, num=num_spin_angles, endpoint=True)
             # Tilt angles to be scanned
@@ -225,61 +252,67 @@ class Optimize:
             alpha_values = np.linspace(start=0, stop=max_azimuth_angle, num=num_azimuth_angles, endpoint=False)
     
             min_score = np.inf
-            best_dist = None
             best_number = None
             best_ads = None
 
             if self._verbose == 1:
-                print("  No.  Tilt (°) Spin (°) Azimuth (°)      Score       Minimum distance (Å)")
+                print("  No.  Shift (Å) Tilt (°) Spin (°) Azimuth (°)      Score       Minimum distance (Å)")
             
             count = 0
+
+            for shift_vec in shifts:
+
+                dist = np.linalg.norm(shift_vec)
+
+                for beta in beta_values:
     
-            for beta in beta_values:
+                    for gamma in gamma_values:
     
-                for gamma in gamma_values:
+                        for alpha in alpha_values:
+    
+                            rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
+                                                                    bonding_distance=bonding_distance,
+                                                                    shift_vec=shift_vec,
+                                                                    alpha=alpha, beta=beta, gamma=gamma)
+                            score, min_dist = self._calc_score(rotated_adsorbate, score_factor=score_factor)
+    
+                            if self._verbose == 1:
+                                print(f"{count:3d}     {dist:.2f} {beta:8.2f} {gamma:8.2f} {alpha:8.2f} {score:17.4f} {min_dist:9.3f}")
+    
+                            # Break early if the minimal distance d_ij is greater than the given minimal distance between all atoms
+                            if min_dist >= min_dist_break:
+    
+                                if self._verbose:
+                                    print(f"Stopped early since the minimal distance of {min_dist:.3f} Å >= {min_dist_break:.3f} Å.")
+    
+                                for atom in rotated_adsorbate.get_atoms():
+                                    self._combined_system.add_atom(atom)
+    
+                                return count, score
+    
+                            if score < min_score:
+                                min_score = score
+                                best_number = count
+                                best_ads = rotated_adsorbate
+    
+                            count += 1
 
-                    for alpha in alpha_values:
-
-                        rotated_adsorbate = self._set_adsorbate(anchor_index=anchor_index, place_index=place,
-                                                                bonding_distance=bonding_distance,
-                                                                alpha=alpha, beta=beta, gamma=gamma)
-                        score, min_dist = self._calc_score(rotated_adsorbate, score_factor=score_factor)
-
-                        if self._verbose == 1:
-                            print(f"{count:3d} {beta:8.2f} {gamma:8.2f} {alpha:8.2f} {score:17.4f} {min_dist:9.3f}")
-
-                        # Break early if the minimal distance d_ij is greater than the given minimal distance between all atoms
-                        if min_dist >= min_dist_break:
-
-                            if self._verbose:
-                                print(f"Stopped early since the minimal distance of {min_dist:.3f} Å >= {min_dist_break:.3f} Å.")
-
-                            for atom in rotated_adsorbate.get_atoms():
-                                self._combined_system.add_atom(atom)
-
-                            return count, score, min_dist
-
-                        if score < min_score:
-                            min_score = score
-                            best_dist = min_dist
-                            best_number = count
-                            best_ads = rotated_adsorbate
-
-                        count += 1
     
             # Add the optimal rotation to self._combined_system
             for atom in best_ads.get_atoms():
                 self._combined_system.add_atom(atom)
     
-            return best_number, min_score, best_dist
+            return best_number, min_score
 
-    def _set_adsorbate(self, anchor_index: int, place_index: int, bonding_distance: float, alpha: float, beta: float, gamma: float) -> SimulationBox:
-        """Set an adsorbate onto the surface.
+    def _set_adsorbate(self, anchor_index: int, place_index: int, bonding_distance: float,
+                       shift_vec: np.array, alpha: float, beta: float, gamma: float) -> SimulationBox:
+        """Set an adsorbate onto the surface. The adsorbate is first shifted and subsequently rotated.
         The (extrinsic) rotation around the three Euler angles alpha, beta, gamma in the zyz convention is applied.
         
         anchor_index index of the adsorbate atom anchoring to the surface
         place_index      corresponding surface atom where the anchor_index anchors to
         bonding distance bonding distance between anchoring and surface atom (in cartesian coordinates)
+        shift_vec         shift the adsorbate by this vector
         alpha            rotation around the z axis (in degrees)
         beta             rotation around the y axis (molecules's tilt axis, in degrees)
         gamma            rotation around the z axis (molecule's spin axis, in degrees)
@@ -311,6 +344,9 @@ class Optimize:
             rotated_coords = R @ rotated_atom.coords
             rotated_atom = Atom(atom.symbol, rotated_coords)
             rotated_atom = rotated_atom.translate(surface_atom.coords)
+
+            # Shift the atom by shift_vec
+            rotated_atom = rotated_atom.translate(shift_vec)
 
             rotated_atoms.append(rotated_atom)
 
